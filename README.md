@@ -3,15 +3,17 @@
 # Epson TM-T20III driver for macOS (Apple Silicon / Intel)
 
 Open CUPS raster driver and settings utility rebuilt from Epson's end-of-life Windows APD6
-driver and TM-T20III Utility (see [RE_NOTES.md](RE_NOTES.md) for where every byte comes from).
-Prints anything macOS can print (PDF, browsers, Paperwork.show truss tapes) on 80 mm or
-58 mm roll paper. Not made or supported by Epson.
+driver and TM-T20III Utility. Prints anything macOS can print (PDF, browsers, truss tapes, receipts, etc.) on 80 mm or
+58 mm roll paper. 
+
+**Not made or supported by Epson.**
 
 ## Prebuilt install
 
 1. Download **`TM-T20III-Driver-<version>.pkg`** from the [latest release](../../releases/latest).
    It is signed with a Developer ID and notarized by Apple, so it opens without Gatekeeper warnings.
-2. Connect the printer over USB and switch it on.
+2. Connect the printer over USB and switch it on. <img height="356" align="right" alt="Screenshot 2026-11-29 at 2 59 51 PM" src="https://github.com/user-attachments/assets/cf6870c1-c946-4100-830f-35b5d5c78610" />
+
 3. Double-click the `.pkg` and follow the installer. It installs:
    - the driver: `/Library/Printers/Epson/TMT20III/rastertotmt20` and the PPD
    - **TM-T20III Utility** in Applications
