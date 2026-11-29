@@ -7,7 +7,7 @@ like the Windows original with its labels:
 |---|---|---|
 | **TM-T20III Utility** | TMUtility.exe: Current Settings, Basic Settings (Paper Reduction, Automatic Paper Cut, Printing Control), Detailed Settings (Font, Buzzer, Communication I/F), Operation Check, Backup/Restore | the printer (USB via IOUSBHost, or TCP 9100) |
 | **Printing Preferences** (⌘,) | driver property sheet: Layout, Paper/Quality, Feed and Cut, Peripherals, Version, Advanced Settings | the CUPS queue's PPD |
-| **APD Utility** | APD 6 Utility: Layout, User Defined Paper, Send Command | the CUPS queue's PPD |
+| **Driver Settings** (sidebar of the main window) | APD 6 Utility: Layout, User Defined Paper, Send Command | the CUPS queue's PPD |
 
 Command-line equivalents: **tmutil** (printer settings) and **tmqueue** (queue settings).
 
@@ -68,20 +68,19 @@ corrupting the job (the Windows utility's known problem).
 | power_led, resize_*, power_supply, autocut_cover | Power LED ..., Resizing method ..., Power Supply Unit Capacity, Method for canceling auto cutter error | a=22, 70, 71, 73, 98, 100 | yes |
 | reduce_* | Paper Reduction page | a=101-106 | yes |
 | rx_buffer, busy_condition, rx_error, auto_lf | Receive buffer capacity ... Auto line feed | Msw1 bits 2-5 (`GS ( E` fn3/fn4) | yes |
-| usb_power_save ... near_end_sensor, error_signal_8 | Power saving function for USB ... | Msw5-1..5, Msw6-1, Msw8-6 | **inferred** |
-| code_page, intl_charset | Font page | a=8, a=9 | **inferred** |
+| code_page, intl_charset | Font page | a=8, a=9 | yes |
+| buzzer, buzzer_* | Buzzer page | a=119-126, 190-194 | yes |
+| usb_class | Communication I/F: USB Class Setting | `GS ( E` fn15 / fn16 | yes |
+| top_logo*, bottom_logo* | Automatic Paper Cut | `FS ( E` fn 61-63 | yes |
 
-Shown but not writable yet (commands not traced):
-- "Cut paper when the cover is closed"
+Only verified settings are offered. Left out because their mapping is unconfirmed:
+- Msw5/6/8 options of the Windows Printing Control list
+- the Automatic Paper Cut conditions and "Cut paper when the cover is closed"
 - Multi-language font
 - the 128 KB receive buffer
 
-Automatic Paper Cut sets the top and bottom logo: key code, alignment and extra upper space
-reduction. The logo must already be stored in the printer. Its three conditions are marked
-unverified, because which printer flag each one controls is inferred.
-
-Buzzer events, Font and USB class are traced (RE_NOTES.md section 9). Storing Logos is not
-offered on macOS.
+Storing Logos is not offered either. Automatic Paper Cut can only select logos that are already
+stored in the printer.
 
 Before trusting the unverified ones: configure the printer with Epson's Windows utility
 (e.g. Paperwork.show's settings: speed 10, density 4), then on the Mac run

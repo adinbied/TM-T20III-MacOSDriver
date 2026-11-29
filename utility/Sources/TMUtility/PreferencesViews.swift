@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Printing Preferences + APD Utility, laid out like Epson's Windows
+// Printing Preferences + the APD Utility pages, laid out like Epson's Windows
 // "EPSON TM-T20III Receipt6 Printing Preferences" property sheet (EA6UIPTM.dll
 // dialogs 1000/1100/3000/3200/3300/3402/4000/6101 + Unidrv Layout and
 // Paper/Quality tabs) and the APD 6 Utility pages (Layout, User Defined Paper,
@@ -670,79 +670,29 @@ struct VersionTab: View {
     }
 }
 
-struct AdvancedSettingsTab: View {
-    @Environment(\.openWindow) private var openWindow
+extension Notification.Name {
+    /// Printing Preferences > Advanced Settings: show the APD pages in the main window.
+    static let showDriverSettings = Notification.Name("TMUtility.showDriverSettings")
+}
 
+struct AdvancedSettingsTab: View {
     var body: some View {
         VStack(spacing: 18) {
             IconTile(symbol: "gearshape.2.fill", color: .gray, size: 56)
-            Button { openWindow(id: "apd") } label: { Text("Advanced Settings").frame(width: 220) }
+            Button {
+                NotificationCenter.default.post(name: .showDriverSettings, object: nil)
+                closeKeyWindow()
+            } label: { Text("Advanced Settings").frame(width: 220) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-            Text("Start up the APD Utility to access the Advanced Settings.")
-                .multilineTextAlignment(.center).frame(width: 300)
+            Text("The APD Utility settings (Layout, User Defined Paper, Send Command) are under "
+                 + "Driver Settings in the TM-T20III Utility window.")
+                .multilineTextAlignment(.center).frame(width: 320)
             Divider().frame(width: 300)
             Text("Log Option Settings").font(.headline)
             Text("Filter log: run  cupsctl --debug-logging  and read /var/log/cups/error_log.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(width: 320)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-// MARK: - APD Utility window
-
-enum APDPage: String, CaseIterable, Identifiable {
-    case layout = "Layout", paper = "User Defined Paper", command = "Send Command"
-    var id: Self { self }
-    var icon: String { ["rectangle.dashed", "doc.badge.plus", "terminal.fill"][APDPage.allCases.firstIndex(of: self)!] }
-    var color: Color { [Color.blue, .green, .indigo][APDPage.allCases.firstIndex(of: self)!] }
-    var subtitle: String {
-        ["Print position, reduced size and unsupported paper.",
-         "Paper sizes added to the queue (e.g. truss tapes).",
-         "Raw bytes sent at the start and end of every job."][APDPage.allCases.firstIndex(of: self)!]
-    }
-}
-
-struct APDUtilityView: View {
-    @EnvironmentObject var q: QueueModel
-    @State private var page: APDPage? = .layout
-
-    var body: some View {
-        NavigationSplitView {
-            List(APDPage.allCases, selection: $page) { p in
-                TileLabel(title: p.rawValue, icon: p.icon, color: p.color).tag(p)
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .background(Theme.surface)
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
-        } detail: {
-            let current = page ?? .layout
-            VStack(alignment: .leading, spacing: 0) {
-                QueuePicker().padding([.horizontal, .top], 16).padding(.bottom, 10)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        PageHeader(title: current.rawValue, subtitle: current.subtitle,
-                                   icon: current.icon, color: current.color)
-                        switch current {
-                        case .layout: LayoutPage()
-                        case .paper: UserDefinedPaperPage()
-                        case .command: SendCommandPage()
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-                Divider()
-                HStack { QueueStatusLine(); Spacer() }
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .background(Theme.surface)
-            }
-            .background(Theme.window)
-        }
-        .opaqueWindow()
-        .frame(minWidth: 820, minHeight: 620)
-        .onAppear { if q.queues.isEmpty { q.refreshQueues() } }
     }
 }
 

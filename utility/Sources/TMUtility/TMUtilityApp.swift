@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 
 // Main window = Epson "TM-T20III Utility" (TMUtility.exe): menu tree from
 // MENUITEM.DAT, page layouts/labels from the TMU*.dll dialogs and
-// Lang/0409.DAT.  Printing Preferences and the APD Utility are separate
+// Lang/0409.DAT.  The APD Utility pages (Layout, User Defined Paper, Send
+// Command) live in this window too, under "Driver Settings".  Printing
+// Preferences stays a separate window, as on Windows.
 // windows (see PreferencesViews.swift), as on Windows.
 
 @main
@@ -30,7 +32,6 @@ struct TMUtilityApp: App {
             CommandGroup(after: .appSettings) {
                 OpenWindowButton(title: "Printing Preferences…", id: "prefs")
                     .keyboardShortcut(",", modifiers: .command)
-                OpenWindowButton(title: "APD Utility (Advanced Settings)…", id: "apd")
             }
             CommandMenu("Printer") {
                 Button("Read Settings") { model.refreshAll() }.keyboardShortcut("r")
@@ -46,12 +47,6 @@ struct TMUtilityApp: App {
                 .environmentObject(model)
         }
         .windowResizability(.contentSize)
-
-        Window("APD Utility", id: "apd") {
-            APDUtilityView()
-                .environmentObject(queue)
-                .environmentObject(model)
-        }
     }
 }
 
@@ -73,6 +68,9 @@ enum Page: String, Hashable, CaseIterable {
     case interface = "Communication I/F"
     case operationCheck = "Operation Check"
     case backup = "Backup/Restore"
+    case printPosition = "Layout"                 // APD Utility pages (queue PPD)
+    case userPaper = "User Defined Paper"
+    case sendCommand = "Send Command"
 
     var icon: String {
         switch self {
@@ -85,6 +83,9 @@ enum Page: String, Hashable, CaseIterable {
         case .interface: return "cable.connector"
         case .operationCheck: return "checkmark.seal.fill"
         case .backup: return "externaldrive.fill"
+        case .printPosition: return "rectangle.dashed"
+        case .userPaper: return "doc.badge.plus"
+        case .sendCommand: return "terminal.fill"
         }
     }
 
@@ -99,6 +100,9 @@ enum Page: String, Hashable, CaseIterable {
         case .interface: return .green
         case .operationCheck: return .mint
         case .backup: return .brown
+        case .printPosition: return .cyan
+        case .userPaper: return .green
+        case .sendCommand: return .gray
         }
     }
 
@@ -113,8 +117,14 @@ enum Page: String, Hashable, CaseIterable {
         case .interface: return "How the printer is connected, and its USB class."
         case .operationCheck: return "Test printing, the cash drawer and the buzzer."
         case .backup: return "Save the printer settings to a file, or load them back."
+        case .printPosition: return "Print position, reduced size and unsupported paper (print queue)."
+        case .userPaper: return "Paper sizes added to the print queue (e.g. truss tapes)."
+        case .sendCommand: return "Raw bytes sent at the start and end of every job."
         }
     }
+
+    /// APD Utility pages: settings of a CUPS queue, not of the printer.
+    var isDriver: Bool { self == .printPosition || self == .userPaper || self == .sendCommand }
 
     /// Pages built around a Table fill the window instead of scrolling.
     var usesTable: Bool { self == .currentSettings || self == .printingControl }
@@ -135,6 +145,7 @@ struct ContentView: View {
                 }
                 Section("Detailed Settings") { row(.font); row(.buzzer); row(.interface) }
                 Section("Tools") { row(.operationCheck); row(.backup) }
+                Section("Driver Settings (APD)") { row(.printPosition); row(.userPaper); row(.sendCommand) }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
@@ -175,16 +186,15 @@ struct ContentView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .help("Open the driver's Printing Preferences: paper size, feed and cut, cash drawer (⌘,)")
-                Button { openWindow(id: "apd") } label: {
-                    Label("APD Utility…", systemImage: "gearshape.2")
-                }
-                .labelStyle(.titleAndIcon)
-                .help("Open the APD Utility: print position, user-defined paper sizes, send commands")
             }
         }
         .opaqueWindow()
         .sheet(isPresented: $confirmApply) { ApplySheet() }
         .onAppear { m.refreshAll() }
+        .onReceive(NotificationCenter.default.publisher(for: .showDriverSettings)) { _ in
+            page = .printPosition
+            NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("utility") == true }?.makeKeyAndOrderFront(nil)
+        }
     }
 
     @ViewBuilder private func pageBody(_ p: Page) -> some View {
@@ -198,6 +208,9 @@ struct ContentView: View {
             case .font: FontPage(set: { confirmApply = true })
             case .buzzer: BuzzerPage(set: { confirmApply = true })
             case .interface: InterfacePage(set: { confirmApply = true })
+            case .printPosition: DriverPage { LayoutPage() }
+            case .userPaper: DriverPage { UserDefinedPaperPage() }
+            case .sendCommand: DriverPage { SendCommandPage() }
             case .operationCheck: OperationCheckPage()
             case .backup: BackupRestorePage()
             }
@@ -227,6 +240,22 @@ struct ContentView: View {
         .lineLimit(1)
         .padding(.horizontal, 16).padding(.vertical, 8)
         .background(Theme.surface)
+    }
+}
+
+/// Frame for the APD Utility pages: queue picker on top, queue status below.
+struct DriverPage<Content: View>: View {
+    @EnvironmentObject var q: QueueModel
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            QueuePicker()
+            content()
+            QueueStatusLine()
+        }
+        .disabled(q.queue.isEmpty && !q.queues.isEmpty)
+        .onAppear { if q.queues.isEmpty { q.refreshQueues() } }
     }
 }
 
@@ -423,8 +452,6 @@ struct PrintingControlPage: View {
             }
             .frame(maxHeight: .infinity)
             HStack(alignment: .bottom) {
-                Text("Not available on macOS yet: Multi-language font (20010), Receive buffer 128 KB.")
-                    .font(.caption).foregroundColor(.secondary)
                 SetButton(action: set)
             }
         }
@@ -459,16 +486,6 @@ struct FontPage: View {
 extension PrinterModel {
     func item(_ key: String) -> SettingItem? { items.first { $0.key == key } }
     func value(_ key: String) -> Int? { item(key)?.effective }
-}
-
-/// "unverified" capsule, as in SettingPicker.
-struct UnverifiedBadge: View {
-    var body: some View {
-        Text("unverified").font(.caption2.weight(.medium)).foregroundColor(.orange)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(Capsule().fill(Color.orange.opacity(0.15)))
-            .help("Which printer flag this option controls is inferred from Epson's utility; read it back after writing.")
-    }
 }
 
 /// Logo key code (kc1 kc2 of a logo stored in the printer).  Accepts two
@@ -540,11 +557,10 @@ struct AutoCutPage: View {
                         if mode == 0 { m.setPending("top_logo", 0); m.setPending("bottom_logo", 0) }
                     })) {
                         Text("Not use this function").tag(0)
-                        Text("Cut paper when the cover is closed.").tag(1).disabled(true)
                         Text("Print logo when paper is cut.").tag(2)
                     }
                     .pickerStyle(.radioGroup).labelsHidden()
-                    Text("\"Cut paper when the cover is closed\" is not traced yet. To print a logo, enter its key code below.")
+                    Text("To print a logo, enter its key code below.")
                         .font(.caption).foregroundColor(.secondary)
                 }
             }
@@ -578,27 +594,12 @@ struct AutoCutPage: View {
                     }
                 }
             }
-            Card("Condition", icon: "list.bullet", color: .orange) {
-                VStack(alignment: .leading, spacing: 6) {
-                    conditionToggle("When paper is cut by command", "logo_cut_command")
-                    conditionToggle("When cover is closed", "logo_cover_close")
-                    conditionToggle("When printer is powered on", "logo_power_on")
-                }
-                .disabled(!logoMode)
-            }
             InfoBanner(text: "Logos must already be stored in the printer's memory (Storing Logos is not available on macOS). "
                        + "Logo settings are saved at once; the printer does not reset for them.")
             SetButton(action: set)
         }
     }
 
-    private func conditionToggle(_ title: String, _ key: String) -> some View {
-        HStack(spacing: 6) {
-            Toggle(title, isOn: Binding(get: { (m.value(key) ?? 0) != 0 }, set: { m.setPending(key, $0 ? 1 : 0) }))
-            if m.item(key)?.verified == false { UnverifiedBadge() }
-            if m.item(key)?.isChanged == true { Image(systemName: "pencil.circle.fill").foregroundColor(.blue) }
-        }
-    }
 }
 
 /// TMUBuzzer ([TMUBUZZERSTG_DLL_CAP]): customize values 119-126 / 190-194.
@@ -679,10 +680,10 @@ struct InterfacePage: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("", selection: Binding(get: { m.value("usb_class") ?? -1 }, set: { m.setPending("usb_class", $0) })) {
                         Text("Printer Class").tag(1)
-                        Text("Vender Class").tag(0)
+                        Text("Vendor Class").tag(0)
                     }
                     .pickerStyle(.radioGroup).labelsHidden()
-                    InfoBanner(text: "macOS printing (CUPS) needs Printer Class. With Vender Class the printer only "
+                    InfoBanner(text: "macOS printing (CUPS) needs Printer Class. With Vendor Class the printer only "
                                + "works with Epson's TMUSB driver on Windows; this utility can still switch it back.",
                                icon: "exclamationmark.triangle.fill", color: .orange)
                 }
@@ -784,8 +785,6 @@ struct BackupRestorePage: View {
         VStack(alignment: .leading, spacing: 16) {
             Card("Backup", icon: "tray.and.arrow.down.fill", color: .blue) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Printer settings", isOn: .constant(true)).disabled(true)
-                    Toggle("Stored logo data", isOn: .constant(false)).disabled(true)
                     HStack {
                         Text("File name:")
                         TextField("", text: $backupPath)

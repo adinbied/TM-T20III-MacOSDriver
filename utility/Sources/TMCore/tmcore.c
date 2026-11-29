@@ -483,12 +483,6 @@ static const tm_choice ch_busy[]   = {{"Offline or Receive buffer full", 0},
                                       {"Receive buffer full", 1}, {0, 0}};
 static const tm_choice ch_rxerr[]  = {{"Prints '?'", 0}, {"Ignored", 1}, {0, 0}};
 static const tm_choice ch_autolf[] = {{"Always disabled", 0}, {"Always enabled", 1}, {0, 0}};
-static const tm_choice ch_bsyrel[] = {
-    {"Cancels the BUSY state when the remaining capacity of the receive buffer reaches 256 bytes.", 0},
-    {"Cancels the BUSY state when the remaining capacity of the receive buffer reaches 138 bytes.", 1},
-    {0, 0}};
-static const tm_choice ch_pesens[] = {{"Disabled", 0},
-    {"Roll paper end sensor enabled, Roll paper near-end sensor enabled", 1}, {0, 0}};
 static const tm_choice ch_codepg[] = {
     {"PC437 (USA:Standard Europe)", 0}, {"Katakana", 1}, {"PC850 (Multilingual)", 2},
     {"PC860 (Portuguese)", 3}, {"PC863 (Canadian-French)", 4}, {"PC865 (Nordic)", 5},
@@ -518,7 +512,7 @@ static const tm_choice ch_bzpatd[] = {{"Default", 0}, {"Pattern A", 1}, {"Patter
 static const tm_choice ch_bzpat[]  = {{"Pattern A", 1}, {"Pattern B", 2}, {"Pattern C", 3},
                                       {"Pattern D", 4}, {"Pattern E", 5}, {0, 0}};
 /* Communication I/F ([TMUIFSTG_DLL_CMB], IDD_FORM_CONFIG_USB). */
-static const tm_choice ch_usbcls[] = {{"Vender Class", 0}, {"Printer Class", 1}, {0, 0}};
+static const tm_choice ch_usbcls[] = {{"Vendor Class", 0}, {"Printer Class", 1}, {0, 0}};
 static const tm_choice ch_ifsel[]  = {{"Auto", 0}, {"None", 32}, {"UIB", 1}, {"USB", 2},
                                       {"Ethernet", 6}, {0, 0}};
 /* Automatic Paper Cut ([TMUATCUTSTG_DLL_CMB]). */
@@ -527,7 +521,6 @@ static const tm_choice ch_align[]  = {{"Left", 0}, {"Center", 1}, {"Right", 2}, 
 #define CUST(k, t, g, a, ver, ch)        {k, t, g, TM_KIND_CUSTOM, a, 0, ver, 0, 0, ch}
 #define USBC(k, t, g, a, ver, ch)        {k, t, g, TM_KIND_USB, a, 0, ver, 0, 0, ch}
 #define LOGO(k, t, g, w, f, lo, hi, ch)  {k, t, g, TM_KIND_LOGO, w, f, 1, lo, hi, ch}
-#define LEXT(k, t, g, code, ver)         {k, t, g, TM_KIND_LOGOEXT, code, 0, ver, 0, 0, ch_endis}
 #define CUSTR(k, t, g, a, ver, lo, hi)   {k, t, g, TM_KIND_CUSTOM, a, 0, ver, lo, hi, NULL}
 #define MSW(k, t, g, m, b, ver, ch)      {k, t, g, TM_KIND_MSW, m, b, ver, 0, 0, ch}
 
@@ -547,14 +540,6 @@ const tm_setting tm_settings[] = {
     MSW  ("busy_condition",    "Handshaking (Condition for BUSY)",             "Printing Control", 1, 3, 1, ch_busy),
     MSW  ("rx_error",          "Data reception error",                         "Printing Control", 1, 4, 1, ch_rxerr),
     MSW  ("auto_lf",           "Auto line feed",                               "Printing Control", 1, 5, 1, ch_autolf),
-    MSW  ("usb_power_save",    "Power saving function for USB",                "Printing Control", 5, 1, 0, ch_onoff),
-    MSW  ("busy_release",      "Setting the conditions that cancel the receive buffer BUSY state",
-                                                                               "Printing Control", 5, 2, 0, ch_bsyrel),
-    MSW  ("paper_end_signal",  "Selects paper sensors to output paper-end signals", "Printing Control", 5, 3, 0, ch_pesens),
-    MSW  ("error_signal",      "Error signal output",                          "Printing Control", 5, 4, 0, ch_onoff),
-    MSW  ("prefeed",           "Pre-feed before next print",                   "Printing Control", 5, 5, 0, ch_onoff),
-    MSW  ("near_end_sensor",   "Roll paper near-end sensor",                   "Printing Control", 6, 1, 0, ch_onoff),
-    MSW  ("error_signal_8",    "Error signal output (Msw8-6)",                 "Printing Control", 8, 6, 0, ch_onoff),
     /* Paper Reduction page (TMUPAPERSTG) */
     CUST ("reduce_top",        "Extra Upper Space Reduction",                  "Paper Reduction", 101, 1, ch_endis),
     CUST ("reduce_bottom",     "Extra Lower Space Reduction",                  "Paper Reduction", 102, 1, ch_endis),
@@ -585,18 +570,13 @@ const tm_setting tm_settings[] = {
     USBC ("usb_class",         "USB Class Setting",                            "Communication I/F", 1, 1, ch_usbcls),
     CUST ("main_interface",    "Main connection interface",                    "Communication I/F", 10, 1, ch_ifsel),
     /* Automatic Paper Cut (TMUATCUTSTG.dll + ReceiptEnhanceEngine.dll).  The
-     * five extended flags' codes are traced; which UI condition owns which code
-     * is inferred from the plugin's data layout (unverified). */
+     * five extended flags (tm_logo_ext_*) are not listed: which UI condition
+     * owns which code is not confirmed. */
     LOGO ("top_logo",          "Top Logo (key code)",                          "Automatic Paper Cut", 0, 0, 0, 0x7E7E, NULL),
     LOGO ("top_logo_align",    "    Alignment",                                "Automatic Paper Cut", 0, 1, 0, 0, ch_align),
     LOGO ("top_logo_reduce",   "    Extra Upper Space Reduction (lines)",      "Automatic Paper Cut", 0, 2, 0, 255, NULL),
     LOGO ("bottom_logo",       "Bottom Logo (key code)",                       "Automatic Paper Cut", 1, 0, 0, 0x7E7E, NULL),
     LOGO ("bottom_logo_align", "    Alignment",                                "Automatic Paper Cut", 1, 1, 0, 0, ch_align),
-    LEXT ("logo_cover_close",  "Top logo when cover is closed",                "Automatic Paper Cut", 0x30, 0),
-    LEXT ("logo_power_on",     "Top logo when printer is powered on",          "Automatic Paper Cut", 0x40, 0),
-    LEXT ("logo_cut_command",  "Top logo when paper is cut by command",        "Automatic Paper Cut", 0x41, 0),
-    LEXT ("logo_error_cancel", "Top logo after an auto cutter error is canceled", "Automatic Paper Cut", 0x42, 0),
-    LEXT ("logo_feed_button",  "Top logo after a manual paper feed",           "Automatic Paper Cut", 0x43, 0),
 };
 const int tm_settings_count = (int)(sizeof tm_settings / sizeof tm_settings[0]);
 

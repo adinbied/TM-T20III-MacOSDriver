@@ -128,15 +128,16 @@ int main(void)
     {
         tm_logo g;
         assert(tm_logo_get(&l, 0, &g) == TM_OK && g.kc == 0);    /* none set */
-        tm_assign a[5] = {
+        tm_assign a[4] = {
             {tm_setting_find("top_logo"), ('A' << 8) | 'B'},
             {tm_setting_find("top_logo_align"), 1},
             {tm_setting_find("top_logo_reduce"), 12},
             {tm_setting_find("bottom_logo"), ('Z' << 8) | '1'},
-            {tm_setting_find("logo_power_on"), 1},
         };
-        for (int i = 0; i < 5; i++) assert(a[i].s);
-        assert(tm_apply(&l, a, 5) == TM_OK);
+        for (int i = 0; i < 4; i++) assert(a[i].s);
+        assert(tm_apply(&l, a, 4) == TM_OK);
+        int code = 0x40, on = 1, ext[TM_LOGO_EXT_N];
+        assert(tm_logo_ext_set(&l, &code, &on, 1) == TM_OK);
         assert(tm_status(&l, 1, &sync) == TM_OK);
         assert(sim.resets == 2);                               /* no reset */
         assert(sim.logo_kc[0] == ('A' << 8 | 'B') && sim.logo_align[0] == 1 && sim.logo_lines == 12);
@@ -144,7 +145,7 @@ int main(void)
         assert(sim.logo_ext[1] == 1 && sim.logo_ext[0] == 0);
         assert(tm_logo_get(&l, 0, &g) == TM_OK && g.kc == ('A' << 8 | 'B') && g.align == 1 && g.lines == 12);
         assert(tm_setting_read(&l, tm_setting_find("bottom_logo"), &v) == TM_OK && v == ('Z' << 8 | '1'));
-        assert(tm_setting_read(&l, tm_setting_find("logo_power_on"), &v) == TM_OK && v == 1);
+        assert(tm_logo_ext_get(&l, ext) == TM_OK && ext[1] == 1 && ext[0] == 0);
         /* changing only the alignment keeps the key code */
         tm_assign b = {tm_setting_find("top_logo_align"), 2};
         assert(tm_apply(&l, &b, 1) == TM_OK);

@@ -104,7 +104,7 @@ Every Windows driver setting has a Mac counterpart. The windows match Epson's la
 | Windows | macOS |
 |---|---|
 | Printing Preferences > Layout / Paper/Quality / Feed and Cut / Peripherals / Version / Advanced Settings | TM-T20III Utility > **Printing Preferences…** (same tabs) |
-| APD Utility > Layout / User Defined Paper / Send Command | TM-T20III Utility > **APD Utility** (Advanced Settings tab) |
+| APD Utility > Layout / User Defined Paper / Send Command | TM-T20III Utility > sidebar **Driver Settings (APD)** |
 | Print dialog | macOS print dialog > Printer Options (Paper/Quality, Advanced, Feed and Cut, Peripherals) |
 
 Printing Preferences writes the queue's PPD (`lpadmin -P`, one admin prompt), so the settings
@@ -144,7 +144,7 @@ Example: `lp -d TM_T20III -o PageSize=TrussTape -o TmLengthScale=1.005 tape.pdf`
 
 ## Truss tapes (Paperwork.show)
 
-1. Print with **TRUSS TAPE** (built in, or add it under APD Utility > User Defined Paper:
+1. Print with **TRUSS TAPE** (built in, or add it under Driver Settings > User Defined Paper:
    inch, 3.18 x 12.00, margins 0, exactly as Paperwork.show's Windows guide), Scale 100 %,
    headers/footers off.
 2. Paper Source = None (default) - every blank row is fed, so 12 in pages add up exactly.
