@@ -76,12 +76,38 @@ int tm_customize_set(tm_link *l, const int *a, const long *v, int k);  /* fn5 */
 int tm_msw_get(tm_link *l, int m, uint8_t *bits);    /* fn4, bit7 = Msw m-8 */
 int tm_msw_set(tm_link *l, int m, uint8_t mask, uint8_t value);         /* fn3 */
 
+/* USB interface conditions (GS ( E fn 16 read / fn 15 write; write only
+ * inside user setting mode).  a = 1: USB class, 0 = vendor, 1 = printer. */
+int tm_usb_get(tm_link *l, int a, long *value);
+int tm_usb_set(tm_link *l, int a, long value);
+
+/* Top / bottom logo printing (FS ( E fn 60-64, traced from Epson's
+ * ReceiptEnhanceEngine.dll).  Stored in NV at once - no user setting mode, no
+ * reset.  which: 0 = top, 1 = bottom.  kc = (kc1 << 8) | kc2 of a logo already
+ * stored in NV graphics memory, 0 = none.  align 0 left / 1 center / 2 right.
+ * lines = "Extra Upper Space Reduction" (top only, 0-255). */
+typedef struct { int kc, align, lines; } tm_logo;
+int tm_logo_get(tm_link *l, int which, tm_logo *out);
+int tm_logo_set(tm_link *l, int which, const tm_logo *v);
+/* Extended top/bottom logo flags (fn 61 m=2 / fn 64): codes 0x30, 0x40-0x43,
+ * values 0/1.  vals[i] belongs to TM_LOGO_EXT_CODES[i]. */
+#define TM_LOGO_EXT_N 5
+extern const int TM_LOGO_EXT_CODES[TM_LOGO_EXT_N];
+int tm_logo_ext_get(tm_link *l, int vals[TM_LOGO_EXT_N]);
+int tm_logo_ext_set(tm_link *l, const int *codes, const int *vals, int k);
+
 /* --------------------------------------------------------------- catalog */
 
 /* TM_KIND_PAIR: two customize values in one setting, value = (b << 16) | a,
  * with a = id and b = customize value number `bit` (Windows 13110 "Paper
- * width - Number of columns" = a3 width | a11 column emulation). */
-typedef enum { TM_KIND_CUSTOM = 0, TM_KIND_MSW = 1, TM_KIND_PAIR = 2 } tm_kind;
+ * width - Number of columns" = a3 width | a11 column emulation).
+ * TM_KIND_USB: USB interface condition a = id.
+ * TM_KIND_LOGO: id = 0 top / 1 bottom, bit = field (0 key code, 1 alignment,
+ * 2 extra upper space lines).  TM_KIND_LOGOEXT: id = extended flag code. */
+typedef enum {
+    TM_KIND_CUSTOM = 0, TM_KIND_MSW = 1, TM_KIND_PAIR = 2,
+    TM_KIND_USB = 3, TM_KIND_LOGO = 4, TM_KIND_LOGOEXT = 5
+} tm_kind;
 
 typedef struct { const char *label; long value; } tm_choice;
 
@@ -108,9 +134,10 @@ int tm_setting_parse(const tm_setting *s, const char *text, long *value);
 /* Read one catalog setting (works outside user setting mode). */
 int tm_setting_read(tm_link *l, const tm_setting *s, long *value);
 
-/* Apply key/value pairs: enter, write customize values in one fn5, write
- * each touched memory switch with a mask, leave.  The printer resets at the
- * end (USB will re-enumerate). */
+/* Apply key/value pairs.  Logo settings go first (FS ( E, stored at once).
+ * Then, if anything else changed: enter, write customize values in one fn5,
+ * each touched memory switch with a mask, USB conditions, leave.  The printer
+ * resets at the end (USB will re-enumerate); logo-only changes do not reset. */
 typedef struct { const tm_setting *s; long value; } tm_assign;
 int tm_apply(tm_link *l, const tm_assign *v, int n);
 

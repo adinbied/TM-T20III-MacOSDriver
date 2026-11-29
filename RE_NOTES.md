@@ -325,6 +325,64 @@ timing (DocBegin, PageBegin, PageEnd, DocEnd):
 macOS mapping: `macos/README.md` "Settings" (PPD options + `*TmSetting` keys) and
 `macos/utility/README.md`.
 
+## 9. Detailed Settings + Automatic Paper Cut (5th pass, headless Ghidra)
+
+Plugins don't hold command templates: they pass setting numbers to engines that
+TMUtility.exe loads (`CustomizeValueEngine`, `ReceiptEnhanceEngine`,
+`CommunicationInterfaceSettingEngine`). JSONKey::* classes only name fields for
+the backup file.
+
+- **Font** (`TMUFont.dll` FUN_1000be30): customize 8 = code page, 9 = international
+  character set. Confirmed.
+- **Buzzer** (`TMUBuzzer.dll`, table in the view's static init; key classes resolved
+  through RTTI). All values are 16-bit customize values:
+
+  | Setting | Count id | Pattern id |
+  |---|---|---|
+  | Buzzer (0 Disabled / 1 Optional Buzzer) | 119 | |
+  | When an error occurs | 120 | 190 |
+  | When the roll paper ends | 191 | 192 |
+  | When automatic paper cut activates | 122 | 121 |
+  | Pulse 1 (2 pin) | 124 | 123 |
+  | Pulse 2 (5 pin) | 126 | 125 |
+  | Power on | 193 | 194 |
+
+  - Counts: Off 0, Once 1, Continuous 65535. Continuous is offered for error and
+    paper end only.
+  - Patterns: Default 0 (error and paper end only), A-E 1-5.
+- **Communication I/F** (`CommunicationInterfaceSettingEngine.dll` templates at RVA
+  0x19b70):
+  - USB class:
+    - write `GS ( E 03 00 0F 01 n`, with n = '0' vendor / '1' printer, inside user
+      setting mode
+    - read `GS ( E 02 00 10 01`, which replies `37 52 "1" 1F <value> 00`
+  - Main connection interface = customize 10:
+    - values: Auto 0, UIB 1, USB 2, Ethernet 6, None 32
+    - two-interface models only; read-only on the Mac.
+  - Serial reads `GS ( E 02 00 0C a` reply with header `37 33`.
+- **Top / bottom logo** (`ReceiptEnhanceEngine.dll`, `CReceiptEnhanceCommand`/`Parser`).
+  Every frame is `FS ( E pL pH fn 02 data` and is stored at once, with no user setting
+  mode and no reset:
+  - fn 60: `.. 3C 02 30 'C' 'L' 'R'` clears everything.
+  - fn 61: `03 00 3D 02 m` reads; m = '0' top, '1' bottom, '2' extended.
+    - Reply: `37 48 '2' m ...  00`.
+    - Top/bottom: `'2' kc1 kc2 a(ASCII) [n decimal, top only]`. An empty body means
+      no logo is set.
+    - Extended: `'2' '2' v30 v40 v41 v42 v43` ('0'/'1').
+  - fn 62 top: `06 00 3E 02 kc1 kc2 a n`.
+    - a = '0' left / '1' center / '2' right.
+    - n = "Extra Upper Space Reduction" lines.
+  - fn 63 bottom: `05 00 3F 02 kc1 kc2 a`.
+  - fn 64 extended flags: `.. 40 02 [code '0'/'1']...`, codes 0x30, 0x40, 0x41, 0x42,
+    0x43. The engine's logical ids 1-5 map to these codes in this order.
+  - The plugin's data (type 0x10007, 0x44 bytes) holds:
+    - CutAfterPaperset
+    - top kc / align / n and bottom kc / align
+    - five flags in this order: CoverClose, Poweron, AutoCutFeed, ErrorCancel,
+      Manualfeed (host defaults 1, 0, 1, 1, 0)
+  - **Inferred, unverified:** the flags map to the codes in that order. The Mac
+    utility flags them and reads them back.
+
 ## Open questions
 - Model-specific customize IDs 116-127 / 190-194 (buzzer, etc.) and utility ids 20010/20020 - read TM-T20III
   page of Epson reference, or diff `GS ( E fn 4/6` dumps on the real printer while toggling settings in the Windows utility.
@@ -332,12 +390,12 @@ macOS mapping: `macos/README.md` "Settings" (PPD options + `*TmSetting` keys) an
 - Confirm the conservation-bottom theory for short truss tapes with a physical test print.
 - Exact logo upload sequence (GS ( L fn 67 vs FS q) - trace TMULOGOSTG / EPSLOGOEX if logos matter.
 - Not traced, shown read-only in the Mac utility:
-  - Automatic Paper Cut / top-bottom logo (TMUATCUTSTG)
-  - Optional Buzzer events (TMUBuzzer)
-  - USB class switch (TMUIFSTG, `GS ( E` fn 11/12?)
+  - "Cut paper when the cover is closed" (TMUATCUTSTG `CutAfterPaperset`; maybe customize 100)
+  - Which Automatic Paper Cut condition owns which `FS ( E` fn 64 code (see section 9)
+  - Interface switch wait time (two-interface models only)
   - Multi-language font (20010)
   - 128 KB receive buffer
-- Font page customize ids 8/9 (code page / intl charset) are from Epson's generic table, not confirmed.
+  - Storing Logos (page removed from the Mac utility)
 - APD "Unsupported Paper" exact rule (Mac: shrink pages more than 5 mm wider than the roll).
 - Verify everything against a real capture: print to FILE: port on Windows (or USBPcap) and diff with the Mac filter output.
 

@@ -307,6 +307,148 @@ int tm_msw_set(tm_link *l, int m, uint8_t mask, uint8_t value)
     return tm_send(l, cmd, sizeof cmd);
 }
 
+/* ------------------------------------------- USB interface (fn 15 / 16) */
+
+/* Templates from CommunicationInterfaceSettingEngine.dll: read
+ * "1D 28 45 02 00 10 a" -> "37 52 <a> 1F <value> 00" (decimal text); write
+ * "1D 28 45 03 00 0F a ('0' + value)". */
+int tm_usb_get(tm_link *l, int a, long *value)
+{
+    if (a < 1 || a > 9 || !value)
+        return TM_ERR_ARG;
+    drain(l);
+    uint8_t cmd[7] = {0x1D, 0x28, 0x45, 0x02, 0x00, 0x10, (uint8_t)a};
+    int rc = tm_send(l, cmd, sizeof cmd);
+    if (rc)
+        return rc;
+    static const uint8_t hdr[2] = {0x37, 0x52};
+    uint8_t buf[32];
+    size_t n = 0;
+    if ((rc = expect_block(l, hdr, 2, buf, sizeof buf - 1, &n, 1500)))
+        return rc;
+    buf[n] = 0;
+    char *sep = memchr(buf, 0x1F, n);
+    if (!sep)
+        return TM_ERR_PROTO;
+    *sep = 0;
+    if (atoi((char *)buf) != a)
+        return TM_ERR_PROTO;
+    *value = strtol(sep + 1, NULL, 10);
+    return TM_OK;
+}
+
+int tm_usb_set(tm_link *l, int a, long value)
+{
+    if (a < 1 || a > 9 || value < 0 || value > 9)
+        return TM_ERR_ARG;
+    uint8_t cmd[8] = {0x1D, 0x28, 0x45, 0x03, 0x00, 0x0F, (uint8_t)a, (uint8_t)('0' + value)};
+    return tm_send(l, cmd, sizeof cmd);
+}
+
+/* -------------------------------------- top / bottom logo (FS ( E 60-64) */
+
+const int TM_LOGO_EXT_CODES[TM_LOGO_EXT_N] = {0x30, 0x40, 0x41, 0x42, 0x43};
+
+/* FS ( E pL pH fn 02 [data] - the frame CReceiptEnhanceCommand builds. */
+static int fs_e(tm_link *l, uint8_t fn, const uint8_t *data, size_t n)
+{
+    uint8_t cmd[64];
+    size_t len = n + 2;                              /* fn + 02 + data */
+    if (n > sizeof cmd - 7)
+        return TM_ERR_ARG;
+    cmd[0] = 0x1C; cmd[1] = 0x28; cmd[2] = 0x45;
+    cmd[3] = (uint8_t)len; cmd[4] = (uint8_t)(len >> 8);
+    cmd[5] = fn; cmd[6] = 0x02;
+    memcpy(cmd + 7, data, n);
+    return tm_send(l, cmd, n + 7);
+}
+
+/* fn 61 "transmit settings", m = '0' top / '1' bottom / '2' extended.
+ * Reply "37 48 <data> 00"; CReceiptEnhanceParser checks data[0] == '2' and
+ * data[1] == m (top/bottom) before reading the fields. */
+static int logo_query(tm_link *l, uint8_t m, uint8_t *buf, size_t cap, size_t *n)
+{
+    drain(l);
+    int rc = fs_e(l, 0x3D, &m, 1);
+    if (rc)
+        return rc;
+    static const uint8_t hdr[2] = {0x37, 0x48};
+    if ((rc = expect_block(l, hdr, 2, buf, cap - 1, n, 1500)))
+        return rc;
+    buf[*n] = 0;
+    return *n >= 2 && buf[0] == '2' ? TM_OK : TM_ERR_PROTO;
+}
+
+int tm_logo_get(tm_link *l, int which, tm_logo *out)
+{
+    if ((which != 0 && which != 1) || !out)
+        return TM_ERR_ARG;
+    uint8_t buf[32];
+    size_t n = 0;
+    int rc = logo_query(l, (uint8_t)('0' + which), buf, sizeof buf, &n);
+    if (rc)
+        return rc;
+    if (buf[1] != '0' + which)
+        return TM_ERR_PROTO;
+    memset(out, 0, sizeof *out);
+    if (n <= 2)                                     /* no logo set */
+        return TM_OK;
+    if (n < 6 || buf[2] != '2' || buf[5] < '0' || buf[5] > '2')
+        return TM_ERR_PROTO;
+    out->kc = buf[3] << 8 | buf[4];
+    out->align = buf[5] - '0';
+    if (which == 0 && n > 6)
+        out->lines = (int)strtol((char *)buf + 6, NULL, 10);
+    return TM_OK;
+}
+
+int tm_logo_set(tm_link *l, int which, const tm_logo *v)
+{
+    if ((which != 0 && which != 1) || !v || v->align < 0 || v->align > 2 ||
+        v->lines < 0 || v->lines > 255)
+        return TM_ERR_ARG;
+    uint8_t kc1 = (uint8_t)(v->kc >> 8), kc2 = (uint8_t)v->kc;
+    if (v->kc != 0 && (kc1 < 32 || kc1 > 126 || kc2 < 32 || kc2 > 126))
+        return TM_ERR_ARG;
+    uint8_t d[4] = {kc1, kc2, (uint8_t)('0' + v->align), (uint8_t)v->lines};
+    return fs_e(l, which == 0 ? 0x3E : 0x3F, d, which == 0 ? 4 : 3);
+}
+
+int tm_logo_ext_get(tm_link *l, int vals[TM_LOGO_EXT_N])
+{
+    uint8_t buf[32];
+    size_t n = 0;
+    int rc = logo_query(l, '2', buf, sizeof buf, &n);
+    if (rc)
+        return rc;
+    if (n < 3 + TM_LOGO_EXT_N || buf[1] != '2' || buf[2] != '2')
+        return TM_ERR_PROTO;
+    for (int i = 0; i < TM_LOGO_EXT_N; i++) {
+        uint8_t c = buf[3 + i];
+        if (c != '0' && c != '1')
+            return TM_ERR_PROTO;
+        vals[i] = c - '0';
+    }
+    return TM_OK;
+}
+
+int tm_logo_ext_set(tm_link *l, const int *codes, const int *vals, int k)
+{
+    uint8_t d[2 * TM_LOGO_EXT_N];
+    if (k < 1 || k > TM_LOGO_EXT_N)
+        return TM_ERR_ARG;
+    for (int i = 0; i < k; i++) {
+        int ok = 0;
+        for (int j = 0; j < TM_LOGO_EXT_N; j++)
+            ok |= codes[i] == TM_LOGO_EXT_CODES[j];
+        if (!ok || (vals[i] != 0 && vals[i] != 1))
+            return TM_ERR_ARG;
+        d[2 * i] = (uint8_t)codes[i];
+        d[2 * i + 1] = (uint8_t)('0' + vals[i]);
+    }
+    return fs_e(l, 0x40, d, (size_t)(2 * k));
+}
+
 /* --------------------------------------------------------------- catalog */
 
 /* Labels and values exactly as TM-T20III Utility (Lang/0409.DAT
@@ -366,7 +508,26 @@ static const tm_choice ch_intl[]   = {
     {"Latin America", 12}, {"Korea", 13}, {"Slovenia / Croatia", 14}, {"China", 15},
     {"Vietnam", 16}, {"Arabia", 17}, {0, 0}};
 
+/* Buzzer page ([TMUBUZZERSTG_DLL_CMB]); counts and patterns are 16-bit
+ * customize values, "Continuous" = 65535. */
+static const tm_choice ch_bzsel[]  = {{"Disabled", 0}, {"Optional Buzzer", 1}, {0, 0}};
+static const tm_choice ch_bzcnt3[] = {{"Off", 0}, {"Once", 1}, {"Continuous", 65535}, {0, 0}};
+static const tm_choice ch_bzcnt2[] = {{"Off", 0}, {"Once", 1}, {0, 0}};
+static const tm_choice ch_bzpatd[] = {{"Default", 0}, {"Pattern A", 1}, {"Pattern B", 2},
+                                      {"Pattern C", 3}, {"Pattern D", 4}, {"Pattern E", 5}, {0, 0}};
+static const tm_choice ch_bzpat[]  = {{"Pattern A", 1}, {"Pattern B", 2}, {"Pattern C", 3},
+                                      {"Pattern D", 4}, {"Pattern E", 5}, {0, 0}};
+/* Communication I/F ([TMUIFSTG_DLL_CMB], IDD_FORM_CONFIG_USB). */
+static const tm_choice ch_usbcls[] = {{"Vender Class", 0}, {"Printer Class", 1}, {0, 0}};
+static const tm_choice ch_ifsel[]  = {{"Auto", 0}, {"None", 32}, {"UIB", 1}, {"USB", 2},
+                                      {"Ethernet", 6}, {0, 0}};
+/* Automatic Paper Cut ([TMUATCUTSTG_DLL_CMB]). */
+static const tm_choice ch_align[]  = {{"Left", 0}, {"Center", 1}, {"Right", 2}, {0, 0}};
+
 #define CUST(k, t, g, a, ver, ch)        {k, t, g, TM_KIND_CUSTOM, a, 0, ver, 0, 0, ch}
+#define USBC(k, t, g, a, ver, ch)        {k, t, g, TM_KIND_USB, a, 0, ver, 0, 0, ch}
+#define LOGO(k, t, g, w, f, lo, hi, ch)  {k, t, g, TM_KIND_LOGO, w, f, 1, lo, hi, ch}
+#define LEXT(k, t, g, code, ver)         {k, t, g, TM_KIND_LOGOEXT, code, 0, ver, 0, 0, ch_endis}
 #define CUSTR(k, t, g, a, ver, lo, hi)   {k, t, g, TM_KIND_CUSTOM, a, 0, ver, lo, hi, NULL}
 #define MSW(k, t, g, m, b, ver, ch)      {k, t, g, TM_KIND_MSW, m, b, ver, 0, 0, ch}
 
@@ -401,10 +562,41 @@ const tm_setting tm_settings[] = {
     CUST ("reduce_line_feed",  "Line Feed Reduction Rate",                     "Paper Reduction", 104, 1, ch_reduce),
     CUST ("reduce_barcode",    "Barcode Height Reduction Rate",                "Paper Reduction", 105, 1, ch_reduce),
     CUST ("reduce_char_height","Reduction ratio of character height",          "Paper Reduction", 106, 1, ch_charh),
-    /* Font page (TMUFont): default code page / international character set
-     * (customize 8 / 9 per Epson's generic GS ( E table; not confirmed). */
-    CUST ("code_page",         "Code-page",                                    "Font", 8, 0, ch_codepg),
-    CUST ("intl_charset",      "International character set",                  "Font", 9, 0, ch_intl),
+    /* Font page (TMUFont.dll: table at FUN_1000be30 reads customize 8 / 9). */
+    CUST ("code_page",         "Code-page",                                    "Font", 8, 1, ch_codepg),
+    CUST ("intl_charset",      "International character set",                  "Font", 9, 1, ch_intl),
+    /* Buzzer page (TMUBuzzer.dll: customize ids per event, JSON key classes
+     * resolved through RTTI). */
+    CUST ("buzzer",            "Buzzer",                                       "Buzzer", 119, 1, ch_bzsel),
+    CUST ("buzzer_error_count",     "When an error occurs",                    "Buzzer", 120, 1, ch_bzcnt3),
+    CUST ("buzzer_error_pattern",   "    Pattern",                             "Buzzer", 190, 1, ch_bzpatd),
+    CUST ("buzzer_paperend_count",  "When the roll paper ends",                "Buzzer", 191, 1, ch_bzcnt3),
+    CUST ("buzzer_paperend_pattern","    Pattern",                             "Buzzer", 192, 1, ch_bzpatd),
+    CUST ("buzzer_autocut_count",   "When automatic paper cut activates",      "Buzzer", 122, 1, ch_bzcnt2),
+    CUST ("buzzer_autocut_pattern", "    Pattern",                             "Buzzer", 121, 1, ch_bzpat),
+    CUST ("buzzer_pulse1_count",    "When specified pulse 1 (2 pin) occurs",   "Buzzer", 124, 1, ch_bzcnt2),
+    CUST ("buzzer_pulse1_pattern",  "    Pattern",                             "Buzzer", 123, 1, ch_bzpat),
+    CUST ("buzzer_pulse2_count",    "When specified pulse 2 (5 pin) occurs",   "Buzzer", 126, 1, ch_bzcnt2),
+    CUST ("buzzer_pulse2_pattern",  "    Pattern",                             "Buzzer", 125, 1, ch_bzpat),
+    CUST ("buzzer_poweron_count",   "When printer is powered on",              "Buzzer", 193, 1, ch_bzcnt2),
+    CUST ("buzzer_poweron_pattern", "    Pattern",                             "Buzzer", 194, 1, ch_bzpat),
+    /* Communication I/F (TMUIFSTG.dll + CommunicationInterfaceSettingEngine.dll).
+     * Interface selection only exists on two-interface models; read-only in the UI. */
+    USBC ("usb_class",         "USB Class Setting",                            "Communication I/F", 1, 1, ch_usbcls),
+    CUST ("main_interface",    "Main connection interface",                    "Communication I/F", 10, 1, ch_ifsel),
+    /* Automatic Paper Cut (TMUATCUTSTG.dll + ReceiptEnhanceEngine.dll).  The
+     * five extended flags' codes are traced; which UI condition owns which code
+     * is inferred from the plugin's data layout (unverified). */
+    LOGO ("top_logo",          "Top Logo (key code)",                          "Automatic Paper Cut", 0, 0, 0, 0x7E7E, NULL),
+    LOGO ("top_logo_align",    "    Alignment",                                "Automatic Paper Cut", 0, 1, 0, 0, ch_align),
+    LOGO ("top_logo_reduce",   "    Extra Upper Space Reduction (lines)",      "Automatic Paper Cut", 0, 2, 0, 255, NULL),
+    LOGO ("bottom_logo",       "Bottom Logo (key code)",                       "Automatic Paper Cut", 1, 0, 0, 0x7E7E, NULL),
+    LOGO ("bottom_logo_align", "    Alignment",                                "Automatic Paper Cut", 1, 1, 0, 0, ch_align),
+    LEXT ("logo_cover_close",  "Top logo when cover is closed",                "Automatic Paper Cut", 0x30, 0),
+    LEXT ("logo_power_on",     "Top logo when printer is powered on",          "Automatic Paper Cut", 0x40, 0),
+    LEXT ("logo_cut_command",  "Top logo when paper is cut by command",        "Automatic Paper Cut", 0x41, 0),
+    LEXT ("logo_error_cancel", "Top logo after an auto cutter error is canceled", "Automatic Paper Cut", 0x42, 0),
+    LEXT ("logo_feed_button",  "Top logo after a manual paper feed",           "Automatic Paper Cut", 0x43, 0),
 };
 const int tm_settings_count = (int)(sizeof tm_settings / sizeof tm_settings[0]);
 
@@ -482,10 +674,36 @@ int tm_setting_parse(const tm_setting *s, const char *text, long *value)
     return TM_OK;
 }
 
+static long logo_field(const tm_logo *g, int field)
+{
+    return field == 0 ? g->kc : field == 1 ? g->align : g->lines;
+}
+
 int tm_setting_read(tm_link *l, const tm_setting *s, long *value)
 {
     if (s->kind == TM_KIND_CUSTOM)
         return tm_customize_get(l, s->id, value);
+    if (s->kind == TM_KIND_USB)
+        return tm_usb_get(l, s->id, value);
+    if (s->kind == TM_KIND_LOGO) {
+        tm_logo g;
+        int rc = tm_logo_get(l, s->id, &g);
+        if (rc == TM_OK)
+            *value = logo_field(&g, s->bit);
+        return rc;
+    }
+    if (s->kind == TM_KIND_LOGOEXT) {
+        int vals[TM_LOGO_EXT_N];
+        int rc = tm_logo_ext_get(l, vals);
+        if (rc)
+            return rc;
+        for (int i = 0; i < TM_LOGO_EXT_N; i++)
+            if (TM_LOGO_EXT_CODES[i] == s->id) {
+                *value = vals[i];
+                return TM_OK;
+            }
+        return TM_ERR_ARG;
+    }
     if (s->kind == TM_KIND_PAIR) {
         long a = 0, b = 0;
         int rc = tm_customize_get(l, s->id, &a);
@@ -502,18 +720,67 @@ int tm_setting_read(tm_link *l, const tm_setting *s, long *value)
     return rc;
 }
 
+/* Logo settings: no user setting mode, no reset.  Fields of one logo are
+ * merged into its current settings (one fn 62/63 carries all of them). */
+static int apply_logos(tm_link *l, const tm_assign *v, int n)
+{
+    int ecodes[TM_LOGO_EXT_N], evals[TM_LOGO_EXT_N], ek = 0;
+    for (int which = 0; which <= 1; which++) {
+        int touched = 0;
+        tm_logo g = {0, 0, 0};
+        for (int i = 0; i < n; i++) {
+            const tm_setting *s = v[i].s;
+            if (s->kind != TM_KIND_LOGO || s->id != which)
+                continue;
+            if (!touched) {
+                int rc = tm_logo_get(l, which, &g);
+                if (rc)
+                    return rc;
+                touched = 1;
+            }
+            if (s->bit == 0) g.kc = (int)v[i].value;
+            else if (s->bit == 1) g.align = (int)v[i].value;
+            else g.lines = (int)v[i].value;
+        }
+        if (touched) {
+            int rc = tm_logo_set(l, which, &g);
+            if (rc)
+                return rc;
+        }
+    }
+    for (int i = 0; i < n; i++)
+        if (v[i].s->kind == TM_KIND_LOGOEXT) {
+            if (ek == TM_LOGO_EXT_N)
+                return TM_ERR_ARG;
+            ecodes[ek] = v[i].s->id;
+            evals[ek++] = (int)v[i].value;
+        }
+    return ek ? tm_logo_ext_set(l, ecodes, evals, ek) : TM_OK;
+}
+
 int tm_apply(tm_link *l, const tm_assign *v, int n)
 {
     int  a[64];
     long val[64];
-    int  k = 0;
+    int  k = 0, modal = 0;
+    int  ua[8];
+    long uv[8];
+    int  uk = 0;
     uint8_t mask[9] = {0}, bits[9] = {0};
 
     for (int i = 0; i < n; i++) {
         const tm_setting *s = v[i].s;
         if (!s)
             return TM_ERR_ARG;
-        if (s->kind == TM_KIND_CUSTOM || s->kind == TM_KIND_PAIR) {
+        if (s->kind == TM_KIND_LOGO || s->kind == TM_KIND_LOGOEXT)
+            continue;                                   /* apply_logos() */
+        modal = 1;
+        if (s->kind == TM_KIND_USB) {
+            if (uk == 8 || v[i].value < 0 || v[i].value > 9)
+                return TM_ERR_ARG;
+            ua[uk] = s->id;
+            uv[uk++] = v[i].value;
+        } else if (s->kind == TM_KIND_CUSTOM || s->kind == TM_KIND_PAIR) {
             int pair = s->kind == TM_KIND_PAIR;
             if (k + pair >= 64 || s->id == 1 || s->id == 2 ||
                 (pair && (s->bit == 1 || s->bit == 2)))   /* never touch NV sizes */
@@ -534,7 +801,10 @@ int tm_apply(tm_link *l, const tm_assign *v, int n)
         }
     }
 
-    int rc = tm_setting_enter(l);
+    int rc = apply_logos(l, v, n);                   /* before the reset */
+    if (rc || !modal)
+        return rc;
+    rc = tm_setting_enter(l);
     if (rc)
         return rc;
     if (k)
@@ -542,6 +812,8 @@ int tm_apply(tm_link *l, const tm_assign *v, int n)
     for (int m = 1; m <= 8 && rc == TM_OK; m++)
         if (mask[m])
             rc = tm_msw_set(l, m, mask[m], bits[m]);
+    for (int i = 0; i < uk && rc == TM_OK; i++)
+        rc = tm_usb_set(l, ua[i], uv[i]);
     int rc2 = tm_setting_exit(l);                    /* always leave the mode */
     return rc ? rc : rc2;
 }

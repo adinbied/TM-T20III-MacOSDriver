@@ -103,10 +103,61 @@ int main(void)
     assert(tm_setting_read(&l, tm_setting_find("busy_condition"), &v) == TM_OK && v == 0);
     puts("apply truss preset: ok");
 
+    /* buzzer / font / USB class: customize + fn 15 inside the mode */
+    {
+        sim.usb[1] = 1;                                    /* printer class */
+        assert(tm_setting_read(&l, tm_setting_find("usb_class"), &v) == TM_OK && v == 1);
+        tm_assign a[4] = {
+            {tm_setting_find("buzzer"), 1},
+            {tm_setting_find("buzzer_error_count"), 65535},
+            {tm_setting_find("buzzer_poweron_pattern"), 3},
+            {tm_setting_find("usb_class"), 0},
+        };
+        for (int i = 0; i < 4; i++) assert(a[i].s);
+        assert(tm_setting_parse(a[1].s, "Continuous", &v) == TM_OK && v == 65535);
+        assert(tm_apply(&l, a, 4) == TM_OK);
+        assert(tm_status(&l, 1, &sync) == TM_OK);
+        assert(sim.resets == 2 && sim.ignored_writes == 0);
+        assert(sim.custom[119] == 1 && sim.custom[120] == 65535 && sim.custom[194] == 3);
+        assert(sim.usb[1] == 0);
+        assert(tm_setting_read(&l, tm_setting_find("buzzer_error_count"), &v) == TM_OK && v == 65535);
+        puts("buzzer / usb class: ok");
+    }
+
+    /* top / bottom logo: FS ( E, no reset */
+    {
+        tm_logo g;
+        assert(tm_logo_get(&l, 0, &g) == TM_OK && g.kc == 0);    /* none set */
+        tm_assign a[5] = {
+            {tm_setting_find("top_logo"), ('A' << 8) | 'B'},
+            {tm_setting_find("top_logo_align"), 1},
+            {tm_setting_find("top_logo_reduce"), 12},
+            {tm_setting_find("bottom_logo"), ('Z' << 8) | '1'},
+            {tm_setting_find("logo_power_on"), 1},
+        };
+        for (int i = 0; i < 5; i++) assert(a[i].s);
+        assert(tm_apply(&l, a, 5) == TM_OK);
+        assert(tm_status(&l, 1, &sync) == TM_OK);
+        assert(sim.resets == 2);                               /* no reset */
+        assert(sim.logo_kc[0] == ('A' << 8 | 'B') && sim.logo_align[0] == 1 && sim.logo_lines == 12);
+        assert(sim.logo_kc[1] == ('Z' << 8 | '1') && sim.logo_align[1] == 0);
+        assert(sim.logo_ext[1] == 1 && sim.logo_ext[0] == 0);
+        assert(tm_logo_get(&l, 0, &g) == TM_OK && g.kc == ('A' << 8 | 'B') && g.align == 1 && g.lines == 12);
+        assert(tm_setting_read(&l, tm_setting_find("bottom_logo"), &v) == TM_OK && v == ('Z' << 8 | '1'));
+        assert(tm_setting_read(&l, tm_setting_find("logo_power_on"), &v) == TM_OK && v == 1);
+        /* changing only the alignment keeps the key code */
+        tm_assign b = {tm_setting_find("top_logo_align"), 2};
+        assert(tm_apply(&l, &b, 1) == TM_OK);
+        assert(tm_logo_get(&l, 0, &g) == TM_OK && g.kc == ('A' << 8 | 'B') && g.align == 2 && g.lines == 12);
+        tm_logo badkc = {0x0101, 0, 0};
+        assert(tm_logo_set(&l, 0, &badkc) == TM_ERR_ARG);
+        puts("logos: ok");
+    }
+
     /* guard rails */
     tm_assign bad = {&(tm_setting){"nv", "nv", "x", TM_KIND_CUSTOM, 1, 0, 1, 0, 0, NULL}, 0};
     assert(tm_apply(&l, &bad, 1) == TM_ERR_ARG);
-    assert(sim.resets == 1);
+    assert(sim.resets == 2);
     puts("guard rails: ok");
 
     tm_link_close(&l);

@@ -182,7 +182,8 @@ static int cmd_dump(tm_link *l)
             continue;
         const char *key = "";
         for (int i = 0; i < tm_settings_count; i++)
-            if ((tm_settings[i].kind != TM_KIND_MSW && tm_settings[i].id == a) ||
+            if (((tm_settings[i].kind == TM_KIND_CUSTOM || tm_settings[i].kind == TM_KIND_PAIR) &&
+                 tm_settings[i].id == a) ||
                 (tm_settings[i].kind == TM_KIND_PAIR && tm_settings[i].bit == a))
                 key = tm_settings[i].key;
         printf("0x%02X %3d  %-6ld  %s\n", a, a, v, key);
@@ -195,6 +196,22 @@ static int cmd_dump(tm_link *l)
                 putchar(b & (1 << k) ? '1' : '0');
             puts("  (bit8..bit1)");
         }
+    }
+    long u;
+    if (tm_usb_get(l, 1, &u) == TM_OK)
+        printf("USB class  %ld  (0 vendor, 1 printer)\n", u);
+    for (int w = 0; w <= 1; w++) {
+        tm_logo g;
+        if (tm_logo_get(l, w, &g) == TM_OK)
+            printf("%s logo  kc %d %d  align %d  lines %d\n", w ? "Bottom" : "Top",
+                   g.kc >> 8, g.kc & 0xFF, g.align, g.lines);
+    }
+    int ext[TM_LOGO_EXT_N];
+    if (tm_logo_ext_get(l, ext) == TM_OK) {
+        printf("Logo ext  ");
+        for (int i = 0; i < TM_LOGO_EXT_N; i++)
+            printf("0x%02X=%d ", TM_LOGO_EXT_CODES[i], ext[i]);
+        putchar('\n');
     }
     return 0;
 }

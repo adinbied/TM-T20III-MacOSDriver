@@ -65,7 +65,6 @@ struct OpenWindowButton: View {
 
 enum Page: String, Hashable, CaseIterable {
     case currentSettings = "Current Settings"
-    case logos = "Storing Logos"
     case paperReduction = "Paper Reduction"
     case autoCut = "Automatic Paper Cut"
     case printingControl = "Printing Control"
@@ -78,7 +77,6 @@ enum Page: String, Hashable, CaseIterable {
     var icon: String {
         switch self {
         case .currentSettings: return "list.bullet.rectangle.fill"
-        case .logos: return "photo.fill"
         case .paperReduction: return "arrow.down.right.and.arrow.up.left"
         case .autoCut: return "scissors"
         case .printingControl: return "slider.horizontal.3"
@@ -93,7 +91,6 @@ enum Page: String, Hashable, CaseIterable {
     var color: Color {
         switch self {
         case .currentSettings: return .blue
-        case .logos: return .purple
         case .paperReduction: return .teal
         case .autoCut: return .orange
         case .printingControl: return .indigo
@@ -108,13 +105,12 @@ enum Page: String, Hashable, CaseIterable {
     var subtitle: String {
         switch self {
         case .currentSettings: return "Printer information and the values stored in the printer."
-        case .logos: return "Logos stored in the printer's memory."
         case .paperReduction: return "Save paper by shrinking blank space and line spacing."
-        case .autoCut: return "Cut the paper automatically when the cover closes."
+        case .autoCut: return "Top and bottom logos printed around each cut."
         case .printingControl: return "Print density, speed and paper handling."
         case .font: return "Default font and code page."
-        case .buzzer: return "Optional buzzer events."
-        case .interface: return "How the printer is connected."
+        case .buzzer: return "Sound the optional buzzer on printer events."
+        case .interface: return "How the printer is connected, and its USB class."
         case .operationCheck: return "Test printing, the cash drawer and the buzzer."
         case .backup: return "Save the printer settings to a file, or load them back."
         }
@@ -135,7 +131,7 @@ struct ContentView: View {
             List(selection: $page) {
                 Section("Main") { row(.currentSettings) }
                 Section("Basic Settings") {
-                    row(.logos); row(.paperReduction); row(.autoCut); row(.printingControl)
+                    row(.paperReduction); row(.autoCut); row(.printingControl)
                 }
                 Section("Detailed Settings") { row(.font); row(.buzzer); row(.interface) }
                 Section("Tools") { row(.operationCheck); row(.backup) }
@@ -167,13 +163,23 @@ struct ContentView: View {
                 Toggle(isOn: $m.useTCP) { Label("Network", systemImage: "network") }
                     .toggleStyle(.switch)
                 if m.useTCP { TextField("IP[:port]", text: $m.host).frame(width: 150) }
-                Button { m.refreshAll() } label: { Label("Read", systemImage: "arrow.down.circle.fill") }
-                    .disabled(m.busy)
-                    .help("Read all settings from the printer")
-                Button { openWindow(id: "prefs") } label: {
-                    Label("Printing Preferences", systemImage: "printer.dotmatrix.fill")
+                // Icon + text: an icon-only printer button gave no hint what it opens.
+                Button { m.refreshAll() } label: {
+                    Label("Read Settings", systemImage: "arrow.down.circle.fill")
                 }
-                .help("Printing Preferences")
+                .labelStyle(.titleAndIcon)
+                .disabled(m.busy)
+                .help("Read all settings from the printer (⌘R)")
+                Button { openWindow(id: "prefs") } label: {
+                    Label("Printing Preferences…", systemImage: "doc.badge.gearshape")
+                }
+                .labelStyle(.titleAndIcon)
+                .help("Open the driver's Printing Preferences: paper size, feed and cut, cash drawer (⌘,)")
+                Button { openWindow(id: "apd") } label: {
+                    Label("APD Utility…", systemImage: "gearshape.2")
+                }
+                .labelStyle(.titleAndIcon)
+                .help("Open the APD Utility: print position, user-defined paper sizes, send commands")
             }
         }
         .opaqueWindow()
@@ -186,14 +192,12 @@ struct ContentView: View {
             PageHeader(title: p.rawValue, subtitle: p.subtitle, icon: p.icon, color: p.color)
             switch p {
             case .currentSettings: CurrentSettingsPage()
-            case .logos: NotTracedPage(page: .logos, controls: ["Select", "Edit", "Clear", "Test Print"],
-                                       note: "Uploading NV logos (GS ( L) is not traced yet.")
             case .paperReduction: PaperReductionPage(set: { confirmApply = true })
-            case .autoCut: AutoCutPage()
+            case .autoCut: AutoCutPage(set: { confirmApply = true })
             case .printingControl: PrintingControlPage(set: { confirmApply = true })
             case .font: FontPage(set: { confirmApply = true })
-            case .buzzer: BuzzerPage()
-            case .interface: InterfacePage()
+            case .buzzer: BuzzerPage(set: { confirmApply = true })
+            case .interface: InterfacePage(set: { confirmApply = true })
             case .operationCheck: OperationCheckPage()
             case .backup: BackupRestorePage()
             }
@@ -451,87 +455,210 @@ struct FontPage: View {
     }
 }
 
-/// Pages whose printer commands are not traced: same layout, controls
-/// disabled, with the reason.
-struct NotTracedPage: View {
-    let page: Page
-    let controls: [String]
-    let note: String
+/// Shared lookups for the hand-laid pages below.
+extension PrinterModel {
+    func item(_ key: String) -> SettingItem? { items.first { $0.key == key } }
+    func value(_ key: String) -> Int? { item(key)?.effective }
+}
 
+/// "unverified" capsule, as in SettingPicker.
+struct UnverifiedBadge: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            InfoBanner(text: note, icon: "exclamationmark.triangle.fill", color: .orange)
-            Card(page.rawValue, icon: page.icon, color: page.color) {
-                HStack { ForEach(controls, id: \.self) { Button($0) {}.disabled(true) } }
-            }
-        }
+        Text("unverified").font(.caption2.weight(.medium)).foregroundColor(.orange)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(Capsule().fill(Color.orange.opacity(0.15)))
+            .help("Which printer flag this option controls is inferred from Epson's utility; read it back after writing.")
     }
 }
 
-/// TMUATCUTSTG ([TMUATCUTSTG_DLL_CAP]).
+/// Logo key code (kc1 kc2 of a logo stored in the printer).  Accepts two
+/// characters ("AB") or two decimal numbers ("65 66"); empty = none.
+struct KeyCodeField: View {
+    @EnvironmentObject var m: PrinterModel
+    let key: String
+    @State private var text = ""
+    @State private var bad = false
+
+    static func format(_ kc: Int?) -> String {
+        guard let kc, kc != 0 else { return "" }
+        let a = kc >> 8, b = kc & 0xFF
+        if (33...126).contains(a) && (33...126).contains(b) {
+            return String(UnicodeScalar(UInt8(a))) + String(UnicodeScalar(UInt8(b)))
+        }
+        return "\(a) \(b)"
+    }
+
+    static func parse(_ s: String) -> Int? {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty || t.lowercased() == "none" { return 0 }
+        let nums = t.split(separator: " ").compactMap { Int($0) }
+        if nums.count == 2, nums.allSatisfy({ (32...126).contains($0) }) { return nums[0] << 8 | nums[1] }
+        let u = Array(t.utf8)
+        if u.count == 2, u.allSatisfy({ (32...126).contains($0) }) { return Int(u[0]) << 8 | Int(u[1]) }
+        return nil
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField("None", text: $text)
+                .frame(width: 90)
+                .font(.system(.body, design: .monospaced))
+                .onSubmit(commit)
+                .help("Key code of a logo already stored in the printer: two characters (e.g. AB) or two numbers (e.g. 32 32). Empty = none.")
+            if bad { Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red) }
+            if m.item(key)?.isChanged == true { Image(systemName: "pencil.circle.fill").foregroundColor(.blue) }
+        }
+        .onAppear { text = Self.format(m.value(key)) }
+        .onChange(of: m.value(key)) { v in if Self.parse(text) != v { text = Self.format(v) } }
+        .onChange(of: text) { _ in commit() }
+    }
+
+    private func commit() {
+        guard let v = Self.parse(text) else { bad = true; return }
+        bad = false
+        m.setPending(key, v)
+    }
+}
+
+/// TMUATCUTSTG ([TMUATCUTSTG_DLL_CAP]): automatic cut + top/bottom logo
+/// (FS ( E fn 62-64, see tmcore.h).
 struct AutoCutPage: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            InfoBanner(text: "The automatic cut / top-bottom logo settings are not traced yet; shown for reference. "
-                       + "\"Method for canceling auto cutter error\" is under Printing Control.",
-                       icon: "exclamationmark.triangle.fill", color: .orange)
-            Card("Function", icon: "scissors", color: .orange) {
-                Picker("", selection: .constant(0)) {
-                    Text("Not use this function").tag(0)
-                    Text("Cut paper when the cover is closed.").tag(1)
-                    Text("Print logo when paper is cut.").tag(2)
-                }
-                .pickerStyle(.radioGroup).labelsHidden().disabled(true)
-            }
-            Card("Condition", icon: "list.bullet", color: .orange) {
-                VStack(alignment: .leading) {
-                    Toggle("When paper is cut by command", isOn: .constant(false))
-                    Toggle("When cover is closed", isOn: .constant(false))
-                    Toggle("When printer is powered on", isOn: .constant(false))
-                }
-                .disabled(true)
-            }
-        }
+    @EnvironmentObject var m: PrinterModel
+    let set: () -> Void
+    @State private var wantLogo = false      // "Print logo" picked, no key code typed yet
+
+    private var logoMode: Bool {
+        wantLogo || (m.value("top_logo") ?? 0) != 0 || (m.value("bottom_logo") ?? 0) != 0
     }
-}
-
-/// TMUBuzzer ([TMUBUZZERSTG_DLL_CAP]).
-struct BuzzerPage: View {
-    private let events = ["When an error occurs:", "When the roll paper ends:",
-                          "When automatic paper cut activates:", "When specified pulse 1 (2 pin) occurs:",
-                          "When specified pulse 2 (5 pin) occurs:", "When printer is powered on:"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            InfoBanner(text: "Optional buzzer event settings are not traced yet; shown for reference. "
-                       + "Use Operation Check > Test Buzzer to sound it.",
-                       icon: "exclamationmark.triangle.fill", color: .orange)
-            Card("Buzzer", icon: "speaker.wave.2.fill", color: .red) {
-                Picker("", selection: .constant(0)) {
-                    Text("Disabled").tag(0)
-                    Text("Optional Buzzer").tag(1)
+            Card("Function", icon: "scissors", color: .orange) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("", selection: Binding(get: { logoMode ? 2 : 0 }, set: { mode in
+                        wantLogo = mode == 2
+                        if mode == 0 { m.setPending("top_logo", 0); m.setPending("bottom_logo", 0) }
+                    })) {
+                        Text("Not use this function").tag(0)
+                        Text("Cut paper when the cover is closed.").tag(1).disabled(true)
+                        Text("Print logo when paper is cut.").tag(2)
+                    }
+                    .pickerStyle(.radioGroup).labelsHidden()
+                    Text("\"Cut paper when the cover is closed\" is not traced yet. To print a logo, enter its key code below.")
+                        .font(.caption).foregroundColor(.secondary)
                 }
-                .pickerStyle(.radioGroup).labelsHidden().disabled(true)
             }
-            Card("Events", icon: "bell.fill", color: .red) {
-                Grid(alignment: .leading) {
-                    ForEach(events, id: \.self) { e in
+            HStack(alignment: .top, spacing: 16) {
+                Card("Top Logo", icon: "arrow.up.to.line", color: .orange) {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                        GridRow { Text("Key-code:"); KeyCodeField(key: "top_logo") }
                         GridRow {
-                            Text(e)
-                            Picker("", selection: .constant(0)) { Text("Off").tag(0) }.labelsHidden().frame(width: 120)
-                            Picker("", selection: .constant(0)) { Text("Default").tag(0) }.labelsHidden().frame(width: 120)
+                            Text("Alignment:")
+                            if let it = m.item("top_logo_align") { SettingPicker(item: it, width: 140) }
+                        }
+                        GridRow {
+                            Text("Extra Upper Space Reduction:")
+                            Stepper(value: Binding(get: { m.value("top_logo_reduce") ?? 0 },
+                                                   set: { m.setPending("top_logo_reduce", min(max($0, 0), 255)) }),
+                                    in: 0...255) {
+                                Text("\(m.value("top_logo_reduce") ?? 0) lines").monospacedDigit()
+                            }
+                        }
+                    }
+                    Text("This may cause a white line to appear on the top logo. Please conduct test printing.")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                Card("Bottom Logo", icon: "arrow.down.to.line", color: .orange) {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                        GridRow { Text("Key-code:"); KeyCodeField(key: "bottom_logo") }
+                        GridRow {
+                            Text("Alignment:")
+                            if let it = m.item("bottom_logo_align") { SettingPicker(item: it, width: 140) }
                         }
                     }
                 }
-                .disabled(true)
             }
+            Card("Condition", icon: "list.bullet", color: .orange) {
+                VStack(alignment: .leading, spacing: 6) {
+                    conditionToggle("When paper is cut by command", "logo_cut_command")
+                    conditionToggle("When cover is closed", "logo_cover_close")
+                    conditionToggle("When printer is powered on", "logo_power_on")
+                }
+                .disabled(!logoMode)
+            }
+            InfoBanner(text: "Logos must already be stored in the printer's memory (Storing Logos is not available on macOS). "
+                       + "Logo settings are saved at once; the printer does not reset for them.")
+            SetButton(action: set)
+        }
+    }
+
+    private func conditionToggle(_ title: String, _ key: String) -> some View {
+        HStack(spacing: 6) {
+            Toggle(title, isOn: Binding(get: { (m.value(key) ?? 0) != 0 }, set: { m.setPending(key, $0 ? 1 : 0) }))
+            if m.item(key)?.verified == false { UnverifiedBadge() }
+            if m.item(key)?.isChanged == true { Image(systemName: "pencil.circle.fill").foregroundColor(.blue) }
         }
     }
 }
 
-/// TMUIFSTG (USB form).
+/// TMUBuzzer ([TMUBUZZERSTG_DLL_CAP]): customize values 119-126 / 190-194.
+struct BuzzerPage: View {
+    @EnvironmentObject var m: PrinterModel
+    let set: () -> Void
+    @State private var testPattern: Int32 = 1
+
+    private let events: [(String, String)] = [
+        ("When an error occurs:", "error"), ("When the roll paper ends:", "paperend"),
+        ("When automatic paper cut activates:", "autocut"), ("When specified pulse 1 (2 pin) occurs:", "pulse1"),
+        ("When specified pulse 2 (5 pin) occurs:", "pulse2"), ("When printer is powered on:", "poweron"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Card("Buzzer", icon: "speaker.wave.2.fill", color: .red) {
+                Picker("", selection: Binding(get: { m.value("buzzer") ?? 0 }, set: { m.setPending("buzzer", $0) })) {
+                    Text("Disabled").tag(0)
+                    Text("Optional Buzzer").tag(1)
+                }
+                .pickerStyle(.radioGroup).labelsHidden()
+            }
+            Card("Events", icon: "bell.fill", color: .red) {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    GridRow {
+                        Text("")
+                        Text("Sound").font(.caption).foregroundColor(.secondary)
+                        Text("Pattern").font(.caption).foregroundColor(.secondary)
+                    }
+                    ForEach(events.indices, id: \.self) { i in
+                        let e = events[i]
+                        GridRow {
+                            Text(e.0)
+                            if let c = m.item("buzzer_\(e.1)_count") { SettingPicker(item: c, width: 130) }
+                            if let p = m.item("buzzer_\(e.1)_pattern") { SettingPicker(item: p, width: 130) }
+                        }
+                    }
+                }
+                .disabled((m.value("buzzer") ?? 0) == 0)
+            }
+            Card("Test Buzzer", icon: "play.circle.fill", color: .red) {
+                HStack {
+                    Picker("", selection: $testPattern) {
+                        ForEach(1...5, id: \.self) { Text("Pattern \(["A", "B", "C", "D", "E"][$0 - 1])").tag(Int32($0)) }
+                    }
+                    .labelsHidden().frame(width: 140)
+                    Button { m.buzz(testPattern) } label: { Label("Test", systemImage: "play.fill") }
+                        .disabled(m.busy)
+                }
+            }
+            SetButton(action: set)
+        }
+    }
+}
+
+/// TMUIFSTG (USB form, IDD_FORM_CONFIG_USB).
 struct InterfacePage: View {
     @EnvironmentObject var m: PrinterModel
+    let set: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -540,20 +667,27 @@ struct InterfacePage: View {
                     GridRow { Text("Interface type:").foregroundColor(.secondary); Text(m.useTCP ? "Ethernet" : "USB") }
                     GridRow { Text("USB Device:").foregroundColor(.secondary); Text(m.info.model) }
                     GridRow { Text("Firmware:").foregroundColor(.secondary); Text(m.info.firmware) }
+                    if let it = m.item("main_interface"), it.current != nil {
+                        GridRow {
+                            Text("Main connection interface:").foregroundColor(.secondary)
+                            Text(it.label(for: it.current))
+                        }
+                    }
                 }
             }
             Card("USB Class Setting", icon: "cable.connector", color: .green) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Picker("", selection: .constant(0)) {
-                        Text("Printer Class").tag(0)
-                        Text("Vender Class").tag(1)
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("", selection: Binding(get: { m.value("usb_class") ?? -1 }, set: { m.setPending("usb_class", $0) })) {
+                        Text("Printer Class").tag(1)
+                        Text("Vender Class").tag(0)
                     }
-                    .pickerStyle(.radioGroup).labelsHidden().disabled(true)
-                    Text("macOS needs Printer Class (the default). Changing the class is not traced; "
-                         + "use Epson's utility on Windows if the printer was switched to Vendor Class.")
-                        .font(.caption).foregroundColor(.secondary)
+                    .pickerStyle(.radioGroup).labelsHidden()
+                    InfoBanner(text: "macOS printing (CUPS) needs Printer Class. With Vender Class the printer only "
+                               + "works with Epson's TMUSB driver on Windows; this utility can still switch it back.",
+                               icon: "exclamationmark.triangle.fill", color: .orange)
                 }
             }
+            SetButton(action: set)
         }
     }
 }
@@ -733,7 +867,7 @@ struct ApplySheet: View {
                 TableColumn("") { Text($0.verified ? "" : "unverified").foregroundColor(.orange) }
             }
             .frame(minHeight: 200)
-            InfoBanner(text: "The printer resets after writing. Don't print until it is ready again.",
+            InfoBanner(text: "The printer resets after writing (logo-only changes don't). Don't print until it is ready again.",
                        icon: "exclamationmark.triangle.fill", color: .orange)
             HStack {
                 Button("Discard changes", role: .destructive) { m.discard(); dismiss() }

@@ -5,7 +5,7 @@ like the Windows original with its labels:
 
 | Window | Windows original | Stored in |
 |---|---|---|
-| **TM-T20III Utility** | TMUtility.exe: Current Settings, Basic Settings (Storing Logos, Paper Reduction, Automatic Paper Cut, Printing Control), Detailed Settings (Font, Buzzer, Communication I/F), Operation Check, Backup/Restore | the printer (USB via IOUSBHost, or TCP 9100) |
+| **TM-T20III Utility** | TMUtility.exe: Current Settings, Basic Settings (Paper Reduction, Automatic Paper Cut, Printing Control), Detailed Settings (Font, Buzzer, Communication I/F), Operation Check, Backup/Restore | the printer (USB via IOUSBHost, or TCP 9100) |
 | **Printing Preferences** (⌘,) | driver property sheet: Layout, Paper/Quality, Feed and Cut, Peripherals, Version, Advanced Settings | the CUPS queue's PPD |
 | **APD Utility** | APD 6 Utility: Layout, User Defined Paper, Send Command | the CUPS queue's PPD |
 
@@ -71,8 +71,17 @@ corrupting the job (the Windows utility's known problem).
 | usb_power_save ... near_end_sensor, error_signal_8 | Power saving function for USB ... | Msw5-1..5, Msw6-1, Msw8-6 | **inferred** |
 | code_page, intl_charset | Font page | a=8, a=9 | **inferred** |
 
-Shown but not writable yet (commands not traced): Storing Logos, Automatic Paper Cut, Buzzer
-events, USB class, Multi-language font, the 128 KB receive buffer.
+Shown but not writable yet (commands not traced):
+- "Cut paper when the cover is closed"
+- Multi-language font
+- the 128 KB receive buffer
+
+Automatic Paper Cut sets the top and bottom logo: key code, alignment and extra upper space
+reduction. The logo must already be stored in the printer. Its three conditions are marked
+unverified, because which printer flag each one controls is inferred.
+
+Buzzer events, Font and USB class are traced (RE_NOTES.md section 9). Storing Logos is not
+offered on macOS.
 
 Before trusting the unverified ones: configure the printer with Epson's Windows utility
 (e.g. Paperwork.show's settings: speed 10, density 4), then on the Mac run

@@ -21,6 +21,9 @@ struct SettingItem: Identifiable, Hashable {
 
     func label(for v: Int?) -> String {
         guard let v else { return "—" }
+        if key.hasSuffix("_logo") {                     // logo key code kc1 kc2
+            return v == 0 ? "None" : KeyCodeField.format(v)
+        }
         return choices.first { $0.value == v }?.label ?? String(v)
     }
 
